@@ -4,9 +4,13 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
+	"time"
 
 	"github.com/jumppad-labs/hclconfig/types"
+	cmdClient "github.com/jumppad-labs/jumppad/pkg/clients/command"
 	commandMocks "github.com/jumppad-labs/jumppad/pkg/clients/command/mocks"
 	cmdTypes "github.com/jumppad-labs/jumppad/pkg/clients/command/types"
 	containerMocks "github.com/jumppad-labs/jumppad/pkg/clients/container/mocks"
@@ -110,4 +114,30 @@ func TestCopiesOutputInExec(t *testing.T) {
 	// test cleans up file
 	rm := testutils.GetCalls(&dm.Mock, "ExecuteCommand")[0].Arguments[1].([]string)
 	require.Equal(t, []string{"rm", "/tmp/exec.out"}, rm)
+}
+
+func TestCreateFailsWhenLocalExecExitsNonZero(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("local exec exit code test runs a shell script")
+	}
+
+	t.Setenv("HOME", t.TempDir())
+
+	e := &Exec{
+		ResourceBase: types.ResourceBase{Meta: types.Meta{Name: "nonzero", ID: "resource.exec.nonzero"}},
+		Script:       "#!/bin/sh\necho about to fail\nexit 3\n",
+		Timeout:      "30s",
+	}
+
+	p := &Provider{
+		config:  e,
+		log:     logger.NewTestLogger(t),
+		command: cmdClient.NewCommand(30*time.Second, logger.NewTestLogger(t)),
+	}
+
+	err := p.Create(context.Background())
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "unable to create local exec")
+	require.Contains(t, err.Error(), "exit code 3")
+	require.Contains(t, err.Error(), filepath.Join(utils.LogsDir(), "exec_nonzero.log"))
 }

@@ -91,10 +91,10 @@ func (c *CommandImpl) Execute(config types.CommandConfig) (int, error) {
 		// if not background wait for complete
 		if !config.RunInBackground {
 			for {
-				s, err := lp.QueryStatus(pidfile)
-				c.log.Debug("Checking status", "status", s, "pid", pidfile, "err", err)
-				if err != nil {
-					doneCh <- done{err: err, pid: pid}
+				s, statusErr := lp.QueryStatus(pidfile)
+				c.log.Debug("Checking status", "status", s, "pid", pidfile, "err", statusErr)
+				if statusErr != nil {
+					doneCh <- done{err: statusErr, pid: pid}
 				}
 
 				if s == gohup.StatusStopped {
@@ -102,6 +102,12 @@ func (c *CommandImpl) Execute(config types.CommandConfig) (int, error) {
 				}
 
 				time.Sleep(200 * time.Millisecond)
+			}
+
+			// err is the error from Start. A non-zero exit is reported only
+			// where foregroundExitError can reap the child.
+			if err == nil {
+				err = foregroundExitError(pid, config.LogFilePath)
 			}
 		}
 
