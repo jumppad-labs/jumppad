@@ -1,6 +1,7 @@
 package command
 
 import (
+	"path/filepath"
 	"runtime"
 	"testing"
 	"time"
@@ -8,6 +9,7 @@ import (
 	"github.com/jumppad-labs/jumppad/pkg/clients/command/types"
 	"github.com/jumppad-labs/jumppad/pkg/clients/logger"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func setupExecute(t *testing.T) Command {
@@ -57,6 +59,72 @@ func TestExecuteForgroundLongRunningTimesOut(t *testing.T) {
 	assert.Error(t, err)
 	assert.Equal(t, ErrorCommandTimeout, err)
 	assert.Greater(t, p, 1)
+}
+
+func TestExecuteForegroundNonZeroExitReturnsError(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("exit code is not available on Windows after gohup releases the process")
+	}
+
+	logFile := filepath.Join(t.TempDir(), "command.log")
+	e := setupExecute(t)
+
+	pid, err := e.Execute(types.CommandConfig{
+		Command:     "sh",
+		Args:        []string{"-c", "echo about to fail; exit 3"},
+		LogFilePath: logFile,
+	})
+
+	require.Greater(t, pid, 1)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "exit code 3")
+	require.Contains(t, err.Error(), logFile)
+	require.NotContains(t, err.Error(), "about to fail")
+}
+
+func TestExecuteForegroundZeroExitReturnsNil(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("exit code is not available on Windows after gohup releases the process")
+	}
+
+	e := setupExecute(t)
+
+	pid, err := e.Execute(types.CommandConfig{
+		Command: "sh",
+		Args:    []string{"-c", "exit 0"},
+	})
+
+	require.NoError(t, err)
+	require.Greater(t, pid, 1)
+}
+
+func TestExecuteBackgroundNonZeroExitReturnsNil(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("exit code is not available on Windows after gohup releases the process")
+	}
+
+	e := setupExecute(t)
+
+	timer := time.After(2 * time.Second)
+	doneCh := make(chan done)
+
+	go func() {
+		pid, err := e.Execute(types.CommandConfig{
+			Command:         "sh",
+			Args:            []string{"-c", "exit 3"},
+			RunInBackground: true,
+		})
+
+		doneCh <- done{err: err, pid: pid}
+	}()
+
+	select {
+	case <-timer:
+		t.Fatal("timeout waiting for background command to return")
+	case d := <-doneCh:
+		require.NoError(t, d.err)
+		require.Greater(t, d.pid, 1)
+	}
 }
 
 func TestExecuteInvalidCommandReturnsError(t *testing.T) {
